@@ -1,0 +1,4 @@
+"""Self-hosted uptime checks and static status pages."""
+
+__version__ = "1.1.0"
+__author__ = "synthalorian"

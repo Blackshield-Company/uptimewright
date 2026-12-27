@@ -1,0 +1,2 @@
+# Add this line with "crontab -e". Do not run "crontab" on this file: that replaces every job you have.
+* * * * * /usr/local/bin/uptimewright check -c /etc/uptimewright/uptimewright.json && /usr/local/bin/uptimewright build -c /etc/uptimewright/uptimewright.json

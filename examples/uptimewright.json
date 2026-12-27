@@ -1,0 +1,42 @@
+{
+  "title": "Example Status",
+  "description": "Public status for the Example service.",
+  "db": "uptimewright.db",
+  "output": "site",
+  "retention_days": 90,
+  "history_days": 90,
+  "stale_seconds": 3600,
+  "checks": [
+    {
+      "id": "website",
+      "name": "Website",
+      "type": "http",
+      "url": "https://example.com/",
+      "timeout": 10,
+      "expect_status": 200,
+      "link": "https://example.com/"
+    },
+    {
+      "id": "api",
+      "name": "API",
+      "group": "Application",
+      "description": "Health endpoint for the Example API.",
+      "type": "http",
+      "url": "https://api.example.com/health",
+      "method": "GET",
+      "timeout": 10,
+      "expect_status": [200, 204],
+      "expect_body": "ok"
+    },
+    {
+      "id": "database",
+      "name": "Database",
+      "group": "Application",
+      "description": "Primary database on the documentation network.",
+      "type": "tcp",
+      "host": "192.0.2.10",
+      "port": 5432,
+      "timeout": 5
+    }
+  ]
+}

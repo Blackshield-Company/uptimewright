@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Uptimewright checks and rebuild the status page
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=uptimewright
+Group=uptimewright
+WorkingDirectory=/var/lib/uptimewright
+ExecStart=/usr/local/bin/uptimewright check -c /etc/uptimewright/uptimewright.json
+ExecStart=/usr/local/bin/uptimewright build -c /etc/uptimewright/uptimewright.json

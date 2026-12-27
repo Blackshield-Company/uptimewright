@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uptimewright"
+version = "1.1.0"
+description = "Self-hosted uptime checks and a static status page"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "synthalorian" }]
+keywords = ["uptime", "status-page", "monitoring"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Private :: Do Not Upload",
+    "Topic :: System :: Monitoring",
+]
+
+[project.scripts]
+uptimewright = "uptimewright.cli:main"
+
+[tool.setuptools]
+packages = ["uptimewright"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+uptimewright = ["example_config.json"]
