@@ -1,13 +1,18 @@
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import helpers  # noqa: E402
 
+from uptimewright.cli import main  # noqa: E402
 from uptimewright.config import ConfigError, load_config, normalize  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 class ConfigTests(unittest.TestCase):
@@ -120,6 +125,115 @@ class ConfigTests(unittest.TestCase):
                 load_config(path)
             with self.assertRaises(FileNotFoundError):
                 load_config(Path(tmp) / "missing.json")
+
+    def test_non_finite_timeout_and_json_constants_rejected(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=bad):
+                with self.assertRaises(ConfigError):
+                    normalize({"checks": [{"id": "a", "name": "A", "type": "http", "url": "https://example.com/", "timeout": bad}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nan.json"
+            for literal in ("NaN", "Infinity", "-Infinity"):
+                path.write_text(
+                    '{"checks": [{"id": "a", "name": "A", "type": "http", "url": "https://example.com/", "timeout": '
+                    + literal
+                    + "}]}",
+                    encoding="utf-8",
+                )
+                with self.subTest(literal=literal), self.assertRaises(ConfigError):
+                    load_config(path)
+            for literal in ("NaN", "Infinity"):
+                path.write_text('{"description": ' + literal + ', "checks": []}', encoding="utf-8")
+                with self.subTest(top=literal), self.assertRaises(ConfigError):
+                    load_config(path)
+
+    def test_surrogates_del_and_backslash_urls_rejected(self):
+        with self.assertRaises(ConfigError):
+            normalize({"title": "bad\ud800title", "checks": []})
+        with self.assertRaises(ConfigError):
+            normalize({"title": "bad\udffftitle", "checks": []})
+        with self.assertRaises(ConfigError):
+            normalize({"title": "del\x7fhere", "checks": []})
+        with self.assertRaises(ConfigError):
+            normalize(
+                {
+                    "checks": [
+                        {
+                            "id": "a",
+                            "name": "A",
+                            "type": "http",
+                            "url": "https://example.com/",
+                            "headers": {"X-Test": "bad\x7fvalue"},
+                        }
+                    ]
+                }
+            )
+        with self.assertRaises(ConfigError):
+            normalize({"checks": [{"id": "a", "name": "A", "type": "http", "url": "https://example.com\\@evil.com/"}]})
+        with self.assertRaises(ConfigError):
+            normalize(
+                {
+                    "checks": [
+                        {
+                            "id": "a",
+                            "name": "A",
+                            "type": "http",
+                            "url": "https://example.com/",
+                            "link": "https://example.com\\@evil.com/",
+                        }
+                    ]
+                }
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "surrogate.json"
+            path.write_text('{"title": "\\ud800", "checks": []}', encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(path)
+
+        ok = normalize({"title": "Status 🚀 & café", "checks": []})
+        self.assertEqual(ok["title"], "Status 🚀 & café")
+        ok["title"].encode("utf-8")
+
+    def test_non_utf8_fixture_and_bom_config(self):
+        fixture = FIXTURES / "invalid-utf8-config.json"
+        with self.assertRaises(ConfigError) as caught:
+            load_config(fixture)
+        self.assertIn("UTF-8", str(caught.exception))
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = main(["build", "-c", str(fixture)])
+        self.assertEqual(code, 2)
+        self.assertIn("error:", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bom_path = Path(tmp) / "bom.json"
+            bom_path.write_bytes(b'\xef\xbb\xbf{"title": "BOM", "checks": []}')
+            self.assertEqual(load_config(bom_path)["title"], "BOM")
+
+    def test_boundary_numbers_accepted(self):
+        for timeout in (0.1, 120):
+            for port in (1, 65535):
+                for status in (100, 599):
+                    data = normalize(
+                        {
+                            "checks": [
+                                {
+                                    "id": "a",
+                                    "name": "A",
+                                    "type": "http",
+                                    "url": "https://example.com/",
+                                    "timeout": timeout,
+                                    "expect_status": status,
+                                },
+                                {"id": "b", "name": "B", "type": "tcp", "host": "example.com", "port": port},
+                            ]
+                        }
+                    )
+                    self.assertEqual(data["checks"][0]["timeout"], timeout)
+                    self.assertEqual(data["checks"][0]["expect_status"], [status])
+                    self.assertEqual(data["checks"][1]["port"], port)
 
 
 if __name__ == "__main__":

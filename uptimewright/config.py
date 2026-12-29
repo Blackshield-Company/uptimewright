@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from importlib import resources
 from pathlib import Path
@@ -12,6 +13,7 @@ class ConfigError(ValueError):
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _HEADER = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+_TEXT_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]")
 _TOP_KEYS = {
     "title",
     "description",
@@ -46,8 +48,10 @@ def load_config(path: str | Path) -> dict:
         text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"config not found: {path}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"config is not valid UTF-8: {path}") from exc
     try:
-        raw = json.loads(text)
+        raw = json.loads(text, parse_constant=_reject_constant)
     except json.JSONDecodeError as exc:
         raise ConfigError(f"invalid JSON in {path}: {exc.msg}") from exc
     data = normalize(raw)
@@ -56,6 +60,10 @@ def load_config(path: str | Path) -> dict:
     data["output"] = str(resolve_path(base, data["output"]))
     data["config_path"] = str(path.resolve())
     return data
+
+
+def _reject_constant(value: str) -> None:
+    raise ConfigError(f"invalid JSON constant: {value}")
 
 
 def resolve_path(base: Path, value: str) -> Path:
@@ -237,6 +245,8 @@ def _http_url(value: object, field: str) -> str:
     url = _text(value, field, 2048)
     if any(ch.isspace() for ch in url):
         raise ConfigError(f"{field} must not contain whitespace")
+    if "\\" in url:
+        raise ConfigError(f"{field} must not contain backslashes")
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -254,8 +264,8 @@ def _http_url(value: object, field: str) -> str:
 def _text(value: object, field: str, max_len: int, allow_empty: bool = False) -> str:
     if not isinstance(value, str):
         raise ConfigError(f"{field} must be a string")
-    if any(ord(ch) < 32 for ch in value):
-        raise ConfigError(f"{field} contains control characters")
+    if _TEXT_FORBIDDEN.search(value):
+        raise ConfigError(f"{field} contains control or invalid characters")
     if not allow_empty and not value.strip():
         raise ConfigError(f"{field} must not be empty")
     if len(value) > max_len:
@@ -275,6 +285,8 @@ def _number(value: object, field: str, lo: float, hi: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{field} must be a number")
     number = float(value)
+    if not math.isfinite(number):
+        raise ConfigError(f"{field} must be finite")
     if number < lo or number > hi:
         raise ConfigError(f"{field} must be between {lo} and {hi}")
     return number
