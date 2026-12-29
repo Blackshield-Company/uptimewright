@@ -1,7 +1,9 @@
+import http.client
 import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -215,6 +217,46 @@ class CliTests(unittest.TestCase):
                 with redirect_stderr(err):
                     self.assertEqual(serve(root, "127.0.0.1", 8080), 1)
             self.assertIn("address already in use", err.getvalue())
+
+    def test_serve_ipv6_bind_and_out_of_range_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "index.html").write_text("<title>v6</title>", encoding="utf-8")
+
+            for bad_port in (-1, 70000):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(serve(root, "127.0.0.1", bad_port), 1)
+                self.assertIn("error:", err.getvalue())
+
+            fake_server = mock.Mock()
+            fake_server.server_address = ("::1", 43211, 0, 0)
+            fake_server.serve_forever.side_effect = KeyboardInterrupt
+            out = io.StringIO()
+            with mock.patch("uptimewright.serve.make_server", return_value=fake_server), redirect_stderr(io.StringIO()), redirect_stdout(out):
+                self.assertEqual(serve(root, "::1", 0), 0)
+            self.assertIn("http://[::1]:43211/", out.getvalue())
+
+            if socket.has_ipv6:
+                try:
+                    server = make_server(root, "::1", 0, quiet=True)
+                except OSError:
+                    server = None
+                if server is not None:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    try:
+                        conn = http.client.HTTPConnection("::1", server.server_address[1], timeout=2)
+                        try:
+                            conn.request("GET", "/")
+                            resp = conn.getresponse()
+                            self.assertEqual(resp.status, 200)
+                            self.assertIn(b"v6", resp.read())
+                        finally:
+                            conn.close()
+                    finally:
+                        server.shutdown()
+                        server.server_close()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,7 +17,12 @@ def make_server(directory: str | Path, host: str, port: int, quiet: bool = False
             if not quiet:
                 sys.stderr.write("%s - %s\n" % (self.log_date_time_string(), fmt % args))
 
-    return ThreadingHTTPServer((host, port), Handler)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    class Server(ThreadingHTTPServer):
+        address_family = family
+
+    return Server((host, port), Handler)
 
 
 def serve(directory: str | Path, host: str = "127.0.0.1", port: int = 8080) -> int:
@@ -28,11 +34,12 @@ def serve(directory: str | Path, host: str = "127.0.0.1", port: int = 8080) -> i
         print("warning: index.html not found; run uptimewright build first", file=sys.stderr)
     try:
         server = make_server(root, host, port, quiet=False)
-    except OSError as exc:
+    except (OSError, OverflowError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     bound_host, bound_port = server.server_address[:2]
-    print(f"Serving {root.resolve()} at http://{bound_host}:{bound_port}/", flush=True)
+    display_host = f"[{bound_host}]" if ":" in str(bound_host) else bound_host
+    print(f"Serving {root.resolve()} at http://{display_host}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
