@@ -3,7 +3,9 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -271,6 +273,53 @@ class StoreTests(unittest.TestCase):
                     expected = _reference_incidents(all_rows, "web", CHECK["name"], w_since, w_now)
                     expected.sort(key=lambda item: (item["ended"] is not None, -item["started"]))
                     self.assertEqual(actual, expected)
+
+    def test_concurrent_store_initialization_does_not_race_on_meta_insert(self):
+        real_connect = sqlite3.connect
+        barrier = threading.Barrier(4)
+        errors = []
+        recorded = []
+        lock = threading.Lock()
+
+        class SyncedConnection(sqlite3.Connection):
+            def executescript(self, script):
+                barrier.wait(timeout=10)
+                return super().executescript(script)
+
+        def connect_synced(database, *args, **kwargs):
+            kwargs["factory"] = SyncedConnection
+            return real_connect(database, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "shared.db"
+
+            def worker():
+                store = None
+                try:
+                    store = Store(db_path)
+                    store.record(CHECK, sample(NOW, True))
+                    with lock:
+                        recorded.append(1)
+                except Exception as exc:
+                    errors.append(exc)
+                finally:
+                    if store is not None:
+                        store.close()
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            with mock.patch("uptimewright.store.sqlite3.connect", side_effect=connect_synced):
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=20)
+
+            self.assertFalse(any(thread.is_alive() for thread in threads))
+            self.assertEqual(errors, [])
+            self.assertEqual(len(recorded), 4)
+            with Store(db_path) as reopened:
+                self.assertEqual(reopened.uptime("web", 86400, NOW)["total"], 4)
+                version = reopened.conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0]
+                self.assertEqual(version, "1")
 
     def test_history_pre_epoch_and_future_timestamps(self):
         with tempfile.TemporaryDirectory() as tmp:

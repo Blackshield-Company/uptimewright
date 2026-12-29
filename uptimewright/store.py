@@ -63,7 +63,7 @@ class Store:
                 raise StoreError(f"unsupported database schema {row['value']}")
             self.conn.executescript(SCHEMA)
             if row is None:
-                self.conn.execute("INSERT INTO meta (key, value) VALUES ('schema', '1')")
+                self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', '1')")
                 self.conn.commit()
         except Exception:
             self.conn.close()
