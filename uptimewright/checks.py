@@ -75,7 +75,10 @@ def public_target(check: dict) -> str:
         return ""
     if check["type"] == "http":
         return public_url(check["url"])
-    return f"{check['host']}:{check['port']}"
+    host = str(check["host"])
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{host}:{check['port']}"
 
 
 def public_url(url: str) -> str:

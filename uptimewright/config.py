@@ -204,6 +204,12 @@ def _tcp_fields(item: dict, label: str) -> dict:
     if "port" not in item:
         raise ConfigError(f"{label}: port is required")
     host = _text(item["host"], f"{label} host", 253)
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    elif "[" in host or "]" in host:
+        raise ConfigError(f"{label}: host has unmatched brackets")
+    if not host:
+        raise ConfigError(f"{label}: host must not be empty")
     if any(ch.isspace() for ch in host):
         raise ConfigError(f"{label}: host must not contain whitespace")
     port = _integer(item["port"], f"{label} port", 1, 65535)

@@ -247,6 +247,15 @@ class ConfigTests(unittest.TestCase):
             self.assertIn("error:", err.getvalue())
             self.assertNotIn("Traceback", err.getvalue())
 
+    def test_tcp_ipv6_bracketed_host_normalized(self):
+        data = normalize({"checks": [{"id": "v6", "name": "V6", "type": "tcp", "host": "[2001:db8::1]", "port": 443}]})
+        self.assertEqual(data["checks"][0]["host"], "2001:db8::1")
+        plain = normalize({"checks": [{"id": "v6", "name": "V6", "type": "tcp", "host": "2001:db8::1", "port": 443}]})
+        self.assertEqual(plain["checks"][0]["host"], "2001:db8::1")
+        for bad in ("[]", "[  ]", "[::1]extra"):
+            with self.subTest(host=bad), self.assertRaises(ConfigError):
+                normalize({"checks": [{"id": "v6", "name": "V6", "type": "tcp", "host": bad, "port": 443}]})
+
     def test_boundary_numbers_accepted(self):
         for timeout in (0.1, 120):
             for port in (1, 65535):

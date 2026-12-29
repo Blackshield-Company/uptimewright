@@ -351,6 +351,17 @@ class CheckTests(unittest.TestCase):
         self.assertIsNone(last["auth"])
         self.assertIsNone(last["key"])
 
+    def test_ipv6_tcp_target_and_connection_host(self):
+        check = {"id": "v6", "name": "V6", "type": "tcp", "host": "2001:db8::1", "port": 443, "timeout": 1}
+        self.assertEqual(public_target(check), "[2001:db8::1]:443")
+        self.assertEqual(public_target(dict(check, hide_target=True)), "")
+
+        with mock.patch("socket.create_connection") as connect:
+            connect.return_value.__enter__.return_value = None
+            result = run_check(check)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(connect.call_args[0][0], ("2001:db8::1", 443))
+
     def test_post_content_type_defaults_and_overrides(self):
         plain = run_check(http_check(self.url + "/ok", method="POST", body="hello"))
         self.assertTrue(plain["ok"])
