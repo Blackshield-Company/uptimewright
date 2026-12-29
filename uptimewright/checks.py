@@ -18,7 +18,7 @@ from uptimewright import __version__
 
 _MAX_WORKERS = 8
 _READ_LIMIT = 65536
-_USERINFO = re.compile(r"(https?://)[^/\s@]+@", re.IGNORECASE)
+_USERINFO = re.compile(r"(https?://)[^/\s?#]*@", re.IGNORECASE)
 _REFUSED = {errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, 10061}
 _TIMEOUTS = {getattr(errno, "ETIMEDOUT", 110), 10060}
 

@@ -296,6 +296,11 @@ class CheckTests(unittest.TestCase):
             short_error(urllib.error.URLError("https://user:pw@example.com/")),
             "https://example.com/",
         )
+        at_in_password = clean_text("connect failed: https://user:pa@ss:w0rd@example.com:8443/health")
+        self.assertEqual(at_in_password, "connect failed: https://example.com:8443/health")
+        self.assertNotIn("w0rd", at_in_password)
+        no_userinfo_query = clean_text("failed https://example.com?email=a@b.com")
+        self.assertEqual(no_userinfo_query, "failed https://example.com?email=a@b.com")
 
     def test_public_url_and_same_site_malformed_inputs(self):
         self.assertEqual(
