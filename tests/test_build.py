@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import json
+import os
+import stat
 import sys
 import tempfile
 import threading
@@ -357,6 +359,20 @@ class BuildTests(unittest.TestCase):
                 atomic_write(busy_dir, "cannot replace directory")
             self.assertTrue((busy_dir / "keep.txt").is_file())
             self.assertEqual(sorted(p.name for p in root.iterdir()), ["busy", "shared.txt"])
+
+    def test_atomic_write_permissions_readable_by_web_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "index.html"
+            atomic_write(target, "first")
+            self.assertEqual(target.read_text(encoding="utf-8"), "first")
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+                target.chmod(0o640)
+                atomic_write(target, "second")
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+            else:
+                atomic_write(target, "second")
+            self.assertEqual(target.read_text(encoding="utf-8"), "second")
 
     def test_db_path_cannot_overwrite_site_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
