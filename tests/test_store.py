@@ -84,6 +84,30 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(history[-2]["total"], 0)
                 self.assertIsNone(history[-2]["uptime"])
 
+    def test_history_day_buckets_do_not_round_across_midnight(self):
+        jan1_end = datetime(2024, 1, 1, 23, 59, 59, 999800, tzinfo=timezone.utc).timestamp()
+        jan2_start = datetime(2024, 1, 2, tzinfo=timezone.utc).timestamp()
+        with tempfile.TemporaryDirectory() as tmp:
+            with Store(Path(tmp) / "rounding.db") as store:
+                store.record(CHECK, sample(jan1_end, False, "end of Jan 1"))
+                store.record(CHECK, sample(jan2_start, True, "start of Jan 2"))
+                store.record(CHECK, sample(-0.0002, True, "end of 1969"))
+
+                jan1 = store.history("web", 1, jan1_end)
+                self.assertEqual(jan1, [{"date": "2024-01-01", "ok": 0, "total": 1, "uptime": 0.0}])
+                jan2 = store.history("web", 1, jan2_start + 3600)
+                self.assertEqual(jan2, [{"date": "2024-01-02", "ok": 1, "total": 1, "uptime": 100.0}])
+                two_days = store.history("web", 2, jan2_start + 3600)
+                self.assertEqual([item["date"] for item in two_days], ["2024-01-01", "2024-01-02"])
+                self.assertEqual(two_days[0]["total"], 1)
+                self.assertEqual(two_days[0]["uptime"], 0.0)
+                self.assertEqual(two_days[1]["total"], 1)
+
+                last_1969 = store.history("web", 1, -0.0002)
+                self.assertEqual(last_1969, [{"date": "1969-12-31", "ok": 1, "total": 1, "uptime": 100.0}])
+                first_1970 = store.history("web", 1, 3600.0)
+                self.assertEqual(first_1970, [{"date": "1970-01-01", "ok": 0, "total": 0, "uptime": None}])
+
     def test_incidents_group_failures_and_keep_real_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             with Store(Path(tmp) / "uptimewright.db") as store:

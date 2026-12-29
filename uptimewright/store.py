@@ -149,20 +149,20 @@ class Store:
         start_ts = (midnight - _EPOCH).total_seconds()
         rows = self.conn.execute(
             """
-            SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
+            SELECT CAST((ts - ?) / 86400 AS INTEGER) AS day_offset,
                    COUNT(*) AS total,
                    COALESCE(SUM(ok), 0) AS ok
             FROM results
             WHERE check_id = ? AND ts >= ? AND ts <= ?
-            GROUP BY day
+            GROUP BY day_offset
             """,
-            (check_id, start_ts, now),
+            (start_ts, check_id, start_ts, now),
         ).fetchall()
-        by_day = {row["day"]: row for row in rows}
+        by_offset = {int(row["day_offset"]): row for row in rows}
         days_out = []
         for offset in range(days):
             day = (start_day + timedelta(days=offset)).isoformat()
-            row = by_day.get(day)
+            row = by_offset.get(offset)
             if row is None or int(row["total"]) == 0:
                 days_out.append({"date": day, "ok": 0, "total": 0, "uptime": None})
                 continue
