@@ -28,17 +28,28 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         try:
-            scheme = urlsplit(newurl).scheme.lower()
+            parts = urlsplit(newurl)
+            scheme = parts.scheme.lower()
         except ValueError:
+            parts = None
             scheme = ""
-        if scheme not in ("http", "https"):
+        if scheme not in ("http", "https") or parts is None:
             raise urllib.error.HTTPError(req.full_url, code, "unsupported redirect scheme", headers, fp)
+        same_site = _same_site(req.full_url, newurl)
+        basic = None
+        if parts.username is not None or parts.password is not None:
+            basic = _basic_auth(parts)
+            netloc = parts.netloc.rpartition("@")[2]
+            newurl = urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and not _same_site(req.full_url, newurl):
-            # Any configured header may hold a key, so only the User-Agent goes along.
-            for name in list(new.headers):
-                if name.lower() != "user-agent":
-                    del new.headers[name]
+        if new is not None:
+            if not same_site:
+                # Any configured header may hold a key, so only the User-Agent goes along.
+                for name in list(new.headers):
+                    if name.lower() != "user-agent":
+                        del new.headers[name]
+            elif basic and not any(name.lower() == "authorization" for name in new.headers):
+                new.headers["Authorization"] = basic
         return new
 
 

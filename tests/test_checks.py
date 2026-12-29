@@ -318,6 +318,39 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(_same_site("https://a.example/", "https://a.example:99999/"))
         self.assertFalse(_same_site("https://[::1", "https://[::1/"))
 
+    def test_redirect_with_userinfo_strips_host_and_handles_auth(self):
+        import base64
+
+        port = self.server.server_address[1]
+        same_target = f"http://ruser:rp%40ss@127.0.0.1:{port}/ok"
+        same = run_check(
+            http_check(
+                f"{self.url}/redirect-to?to={quote(same_target, safe='')}",
+                headers={"X-Api-Key": "same-site-key"},
+            )
+        )
+        self.assertTrue(same["ok"], same)
+        self.assertEqual(same["status_code"], 200)
+        last = helpers.Handler.seen[-1]
+        self.assertEqual(last["path"], "/ok")
+        expected_basic = "Basic " + base64.b64encode(b"ruser:rp@ss").decode("ascii")
+        self.assertEqual(last["auth"], expected_basic)
+        self.assertEqual(last["key"], "same-site-key")
+
+        cross_target = f"http://u2:s2@localhost:{port}/ok"
+        cross = run_check(
+            http_check(
+                f"{self.url}/redirect-to?to={quote(cross_target, safe='')}",
+                headers={"X-Api-Key": "cross-site-key"},
+            )
+        )
+        self.assertTrue(cross["ok"], cross)
+        self.assertEqual(cross["status_code"], 200)
+        last = helpers.Handler.seen[-1]
+        self.assertEqual(last["path"], "/ok")
+        self.assertIsNone(last["auth"])
+        self.assertIsNone(last["key"])
+
     def test_post_content_type_defaults_and_overrides(self):
         plain = run_check(http_check(self.url + "/ok", method="POST", body="hello"))
         self.assertTrue(plain["ok"])
