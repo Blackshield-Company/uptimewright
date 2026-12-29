@@ -3,8 +3,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
+import os
+import tempfile
 import time
-from datetime import datetime, timezone
+from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
@@ -13,6 +17,7 @@ from uptimewright.checks import public_target
 from uptimewright.store import WINDOWS, Store
 
 INCIDENT_WINDOW = 7 * 86400
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _STATUSES = ("operational", "down", "stale", "unknown")
 _BANNER = {
     "operational": "All systems operational",
@@ -251,11 +256,18 @@ a:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 def build_site(config: dict, now: float | None = None) -> Path:
     moment = time_now() if now is None else now
     out = Path(config["output"])
+    resolved_out = out.resolve()
+    db_path = Path(config["db"]).resolve()
+    output_files = {os.path.normcase(str(resolved_out / name)) for name in ("index.html", "status.json")}
+    if os.path.normcase(str(db_path)) in output_files:
+        raise ValueError("database path must not overwrite status output files")
     out.mkdir(parents=True, exist_ok=True)
     with Store(config["db"]) as store:
         data = snapshot(store, config, moment)
-    atomic_write(out / "index.html", render_html(data))
-    atomic_write(out / "status.json", render_json(data))
+    html_text = render_html(data)
+    json_text = render_json(data)
+    atomic_write(out / "index.html", html_text)
+    atomic_write(out / "status.json", json_text)
     return out
 
 
@@ -321,7 +333,7 @@ def snapshot(store: Store, config: dict, now: float) -> dict:
 
 
 def render_json(data: dict) -> str:
-    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
 
 
 def render_html(data: dict) -> str:
@@ -567,12 +579,25 @@ def favicon(status: str) -> str:
 
 
 def to_iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        number = float(ts)
+        if not math.isfinite(number):
+            raise ValueError("non-finite timestamp")
+        moment = _EPOCH + timedelta(seconds=number)
+    except (TypeError, ValueError, OverflowError, OSError) as exc:
+        raise ValueError(f"invalid timestamp: {ts!r}") from exc
+    return (
+        f"{moment.year:04d}-{moment.month:02d}-{moment.day:02d}"
+        f"T{moment.hour:02d}:{moment.minute:02d}:{moment.second:02d}Z"
+    )
 
 
 def to_millis(iso_ts: str) -> int:
-    moment = datetime.strptime(iso_ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    return int(moment.timestamp() * 1000)
+    try:
+        moment = datetime.strptime(iso_ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return (moment - _EPOCH) // timedelta(milliseconds=1)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"invalid ISO timestamp: {iso_ts!r}") from exc
 
 
 def display_time(iso_ts: str | None) -> str:
@@ -584,10 +609,19 @@ def display_time(iso_ts: str | None) -> str:
 
 
 def atomic_write(path: Path, text: str) -> None:
+    data = text.encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(path)
+    finally:
+        with suppress(OSError):
+            temporary.unlink()
 
 
 def time_now() -> float:

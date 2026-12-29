@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,13 +10,17 @@ import unittest
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import helpers  # noqa: E402
 
 from uptimewright.cli import main  # noqa: E402
-from uptimewright.serve import make_server  # noqa: E402
+from uptimewright.config import load_config  # noqa: E402
+from uptimewright.serve import make_server, serve  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 class CliTests(unittest.TestCase):
@@ -117,6 +123,98 @@ class CliTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_init_nested_directories_and_broken_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "a" / "b" / "uptimewright.json"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["init", "-c", str(nested)]), 0)
+            self.assertEqual(load_config(nested)["title"], "Example Status")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["init", "-c", str(nested)]), 2)
+
+            link_path = root / "link.json"
+            target_path = root / "target.json"
+            try:
+                os.symlink(target_path, link_path)
+            except (OSError, NotImplementedError):
+                return
+            with redirect_stderr(io.StringIO()):
+                code = main(["init", "-c", str(link_path)])
+            self.assertEqual(code, 2)
+            self.assertFalse(target_path.exists())
+
+    def test_cli_corrupt_db_and_error_paths_leave_site_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = helpers.write_config(
+                root,
+                {
+                    "title": "Resilient",
+                    "db": "data.db",
+                    "output": "site",
+                    "checks": [{"id": "web", "name": "Web", "type": "http", "url": "https://example.com/"}],
+                },
+            )
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["build", "-c", str(config_path)]), 0)
+            site = root / "site"
+            good_html = (site / "index.html").read_bytes()
+            good_json = (site / "status.json").read_bytes()
+
+            db_file = root / "data.db"
+            shutil.copyfile(FIXTURES / "corrupt-db.bin", db_file)
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                code = main(["build", "-c", str(config_path)])
+            self.assertEqual(code, 1)
+            self.assertIn("error:", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertEqual((site / "index.html").read_bytes(), good_html)
+            self.assertEqual((site / "status.json").read_bytes(), good_json)
+
+            for args, expected_code in (
+                (["build", "-c", str(root)], 1),
+                (["build", "-c", str(root / "missing.json")], 2),
+                (["serve", "--port", "-1"], 2),
+                (["serve", "--port", "70000"], 2),
+                (["serve", "--dir", str(root / "no-such-dir")], 1),
+            ):
+                with self.subTest(args=args):
+                    err = io.StringIO()
+                    with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                        got = main(args)
+                    self.assertEqual(got, expected_code)
+                    self.assertIn("error:", err.getvalue())
+                    self.assertNotIn("Traceback", err.getvalue())
+
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch("uptimewright.cli.dispatch", side_effect=KeyboardInterrupt):
+            self.assertEqual(main(["version"]), 130)
+        self.assertIn("stopped", err.getvalue())
+
+    def test_serve_warning_and_bind_failure_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_server = mock.Mock()
+            fake_server.server_address = ("127.0.0.1", 43210)
+            fake_server.serve_forever.side_effect = KeyboardInterrupt
+            err = io.StringIO()
+            out = io.StringIO()
+            with mock.patch("uptimewright.serve.make_server", return_value=fake_server), redirect_stderr(err), redirect_stdout(out):
+                code = serve(root, "127.0.0.1", 0)
+            self.assertEqual(code, 0)
+            self.assertIn("warning: index.html not found", err.getvalue())
+            self.assertIn("stopped", err.getvalue())
+            self.assertIn("http://127.0.0.1:43210/", out.getvalue())
+            fake_server.server_close.assert_called_once()
+
+            with mock.patch("uptimewright.serve.make_server", side_effect=OSError("address already in use")):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(serve(root, "127.0.0.1", 8080), 1)
+            self.assertIn("address already in use", err.getvalue())
 
 
 if __name__ == "__main__":

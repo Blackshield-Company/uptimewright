@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except (OSError, sqlite3.Error, StoreError) as exc:
+    except (OSError, sqlite3.Error, StoreError, ValueError, OverflowError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -92,7 +92,13 @@ def cmd_init(args: argparse.Namespace) -> int:
     if path.exists() and not args.force:
         print(f"error: {path} already exists", file=sys.stderr)
         return 2
-    path.write_text(example_config_text(), encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("w" if args.force else "x", encoding="utf-8") as handle:
+            handle.write(example_config_text())
+    except FileExistsError:
+        print(f"error: {path} already exists", file=sys.stderr)
+        return 2
     print(f"wrote {path}", flush=True)
     return 0
 

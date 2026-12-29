@@ -1,0 +1,29 @@
+{
+  "title": "Status <script>alert(1)</script> & \"Quotes\" 'apos'",
+  "description": "Line &amp; <b>bold</b> — café 日本語 \"x\" onmouseover=\"alert(1)\"",
+  "db": "special.db",
+  "output": "special-site",
+  "history_days": 14,
+  "retention_days": 30,
+  "stale_seconds": 120,
+  "checks": [
+    {
+      "id": "web-xss",
+      "name": "<img src=x onerror=alert(1)> \"Web\" & Co",
+      "type": "http",
+      "group": "Group <script>bad()</script>",
+      "description": "desc </p><script>alert(2)</script>",
+      "url": "https://example.com/status?token=query-secret-abc",
+      "link": "https://example.com/link?a=1&b=2\""
+    },
+    {
+      "id": "db-unicode",
+      "name": "データベース <B>",
+      "type": "tcp",
+      "group": "",
+      "host": "127.0.0.1",
+      "port": 1,
+      "hide_target": true
+    }
+  ]
+}
