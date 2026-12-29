@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import errno
 import http.client
+import math
 import re
 import socket
 import ssl
@@ -17,7 +18,7 @@ from uptimewright import __version__
 
 _MAX_WORKERS = 8
 _READ_LIMIT = 65536
-_USERINFO = re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@")
+_USERINFO = re.compile(r"(https?://)[^/\s@]+@", re.IGNORECASE)
 _REFUSED = {errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, 10061}
 _TIMEOUTS = {getattr(errno, "ETIMEDOUT", 110), 10060}
 
@@ -26,6 +27,12 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
     """Follow redirects, but keep configured headers away from other hosts."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            scheme = urlsplit(newurl).scheme.lower()
+        except ValueError:
+            scheme = ""
+        if scheme not in ("http", "https"):
+            raise urllib.error.HTTPError(req.full_url, code, "unsupported redirect scheme", headers, fp)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and not _same_site(req.full_url, newurl):
             # Any configured header may hold a key, so only the User-Agent goes along.
@@ -38,11 +45,16 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 def _same_site(old: str, new: str) -> bool:
     """Same scheme, host and port, or the usual step from http to https on one host."""
     ports = {"http": 80, "https": 443}
-    before, after = urlsplit(old), urlsplit(new)
-    if before.hostname != after.hostname:
+    try:
+        before, after = urlsplit(old), urlsplit(new)
+        if before.hostname != after.hostname:
+            return False
+        old_port = before.port if before.port is not None else ports.get(before.scheme)
+        new_port = after.port if after.port is not None else ports.get(after.scheme)
+        old_end = (before.scheme, old_port)
+        new_end = (after.scheme, new_port)
+    except ValueError:
         return False
-    old_end = (before.scheme, before.port or ports.get(before.scheme))
-    new_end = (after.scheme, after.port or ports.get(after.scheme))
     return old_end == new_end or (old_end, new_end) == (("http", 80), ("https", 443))
 
 
@@ -56,13 +68,17 @@ def public_target(check: dict) -> str:
 
 
 def public_url(url: str) -> str:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return ""
     host = parts.hostname or ""
     if ":" in host:
         host = f"[{host}]"
     netloc = host
-    if parts.port is not None:
-        netloc = f"{netloc}:{parts.port}"
+    if port is not None:
+        netloc = f"{netloc}:{port}"
     return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
 
 
@@ -87,6 +103,12 @@ def run_check(check: dict, now: float | None = None) -> dict:
     runs in a daemon thread that is given up on at the deadline.
     """
     ts = time.time() if now is None else now
+    try:
+        timeout = float(check["timeout"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        timeout = float("nan")
+    if not math.isfinite(timeout) or timeout <= 0:
+        return _result(check, ts, False, None, None, "invalid timeout")
     start = time.perf_counter()
     results: list[dict] = []
 
@@ -98,7 +120,7 @@ def run_check(check: dict, now: float | None = None) -> dict:
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
-    thread.join(float(check["timeout"]))
+    thread.join(timeout)
     if results:
         return results[0]
     return _result(check, ts, False, _elapsed(start), None, "timeout")
@@ -218,7 +240,7 @@ def short_error(exc: BaseException) -> str:
         return "dns error"
     if "certificate" in lowered or "ssl" in lowered or "tls" in lowered:
         return "tls error"
-    return clean_text(text)
+    return clean_text(text or type(reason).__name__)
 
 
 def clean_text(text: str, limit: int = 200) -> str:

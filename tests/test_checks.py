@@ -1,15 +1,26 @@
 import socket
 import sys
+import threading
+import urllib.error
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import helpers  # noqa: E402
 
-from uptimewright.checks import _same_site, public_target, public_url, run_check, run_checks  # noqa: E402
+from uptimewright.checks import (  # noqa: E402
+    _same_site,
+    clean_text,
+    public_target,
+    public_url,
+    run_check,
+    run_checks,
+    short_error,
+)
 
 
 def http_check(url, **extra):
@@ -205,6 +216,119 @@ class CheckTests(unittest.TestCase):
         )
         self.assertFalse(result["ok"])
         self.assertEqual(result["message"], "connection refused")
+
+    def test_redirect_to_ftp_or_file_scheme_is_not_followed(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(0.3)
+        port = listener.getsockname()[1]
+        accepted = []
+        stop = threading.Event()
+
+        def accept_one():
+            while not stop.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except socket.timeout:
+                    return
+                except OSError:
+                    return
+                accepted.append(conn)
+                conn.close()
+                return
+
+        worker = threading.Thread(target=accept_one, daemon=True)
+        worker.start()
+        try:
+            for target in (f"ftp://127.0.0.1:{port}/payload", "file:///etc/passwd"):
+                with self.subTest(target=target):
+                    result = run_check(http_check(f"{self.url}/redirect-to?to={quote(target, safe='')}"))
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["status_code"], 302)
+                    self.assertEqual(result["message"], "HTTP 302, expected 200")
+            worker.join(timeout=0.5)
+            self.assertEqual(accepted, [])
+        finally:
+            stop.set()
+            listener.close()
+
+    def test_redirect_loop_and_bad_targets_fail_cleanly(self):
+        start = time.monotonic()
+        looped = run_check(http_check(self.url + "/self-redirect", timeout=3))
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertFalse(looped["ok"])
+        self.assertEqual(looped["status_code"], 302)
+
+        for target in (
+            "http://user:redirect-secret@127.0.0.1:1/",
+            "http://127.0.0.1:99999/",
+            "http://[::1/",
+            "javascript:alert(1)",
+        ):
+            with self.subTest(target=target):
+                result = run_check(http_check(f"{self.url}/redirect-to?to={quote(target, safe='')}"))
+                self.assertFalse(result["ok"])
+                self.assertNotIn("redirect-secret", result["message"])
+
+    def test_invalid_timeout_returns_failed_result(self):
+        for bad in (float("nan"), float("inf"), 0, -1, None, "bad"):
+            with self.subTest(timeout=bad):
+                result = run_check(http_check(self.url + "/ok", timeout=bad))
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["message"], "invalid timeout")
+                self.assertEqual(result["check_id"], "web")
+
+    def test_clean_text_and_short_error_redact_userinfo(self):
+        self.assertEqual(
+            clean_text("failed HTTP://user:pw@example.com/path"),
+            "failed HTTP://example.com/path",
+        )
+        self.assertEqual(
+            clean_text("failed https://token123@example.com/path"),
+            "failed https://example.com/path",
+        )
+        cleaned = clean_text("a\x00b\nc\td " + "x" * 300, limit=50)
+        self.assertLessEqual(len(cleaned), 50)
+        self.assertEqual(cleaned, "a b c d " + "x" * 42)
+        self.assertEqual(short_error(Exception("")), "Exception")
+        self.assertEqual(
+            short_error(urllib.error.URLError("https://user:pw@example.com/")),
+            "https://example.com/",
+        )
+
+    def test_public_url_and_same_site_malformed_inputs(self):
+        self.assertEqual(
+            public_url("https://user:pass@[::1]:8443/health?token=x#frag"),
+            "https://[::1]:8443/health",
+        )
+        self.assertEqual(public_url("http://[::1/bad"), "")
+        self.assertEqual(public_url("https://example.com:99999/path?secret=1"), "")
+        self.assertEqual(
+            public_target({"type": "tcp", "host": "db.internal", "port": 5432}),
+            "db.internal:5432",
+        )
+        self.assertFalse(_same_site("http://a.example:0/", "http://a.example/"))
+        self.assertFalse(_same_site("https://a.example/", "https://a.example:badport/"))
+        self.assertFalse(_same_site("https://a.example/", "https://a.example:99999/"))
+        self.assertFalse(_same_site("https://[::1", "https://[::1/"))
+
+    def test_post_content_type_defaults_and_overrides(self):
+        plain = run_check(http_check(self.url + "/ok", method="POST", body="hello"))
+        self.assertTrue(plain["ok"])
+        self.assertEqual(helpers.Handler.seen[-1]["content_type"], "text/plain; charset=utf-8")
+        self.assertEqual(helpers.Handler.seen[-1]["body"], b"hello")
+
+        custom = run_check(
+            http_check(
+                self.url + "/ok",
+                method="POST",
+                body="{}",
+                headers={"content-type": "application/json"},
+            )
+        )
+        self.assertTrue(custom["ok"])
+        self.assertEqual(helpers.Handler.seen[-1]["content_type"], "application/json")
 
 
 if __name__ == "__main__":

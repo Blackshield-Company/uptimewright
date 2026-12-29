@@ -2,6 +2,7 @@ import json
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,9 +34,23 @@ class Handler(BaseHTTPRequestHandler):
                     "auth": self.headers.get("Authorization"),
                     "key": self.headers.get("X-Api-Key"),
                     "ua": self.headers.get("User-Agent"),
+                    "content_type": self.headers.get("Content-Type"),
                     "body": body,
                 }
             )
+        if self.path.startswith("/self-redirect"):
+            self.send_response(302)
+            self.send_header("Location", "/self-redirect")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path.startswith("/redirect-to"):
+            target = parse_qs(urlsplit(self.path).query).get("to", ["/ok"])[0]
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path.startswith("/to/"):
             self.send_response(302)
             self.send_header("Location", "http://" + self.path[len("/to/") :])
