@@ -52,8 +52,14 @@ def load_config(path: str | Path) -> dict:
         raise ConfigError(f"config is not valid UTF-8: {path}") from exc
     try:
         raw = json.loads(text, parse_constant=_reject_constant)
+    except ConfigError:
+        raise
     except json.JSONDecodeError as exc:
         raise ConfigError(f"invalid JSON in {path}: {exc.msg}") from exc
+    except RecursionError as exc:
+        raise ConfigError(f"JSON nesting too deep in {path}") from exc
+    except ValueError as exc:
+        raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
     data = normalize(raw)
     base = path.resolve().parent
     data["db"] = str(resolve_path(base, data["db"]))
@@ -284,7 +290,10 @@ def _integer(value: object, field: str, lo: int, hi: int) -> int:
 def _number(value: object, field: str, lo: float, hi: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{field} must be a number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ConfigError(f"{field} must be finite") from exc
     if not math.isfinite(number):
         raise ConfigError(f"{field} must be finite")
     if number < lo or number > hi:

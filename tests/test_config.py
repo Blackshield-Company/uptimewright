@@ -212,6 +212,41 @@ class ConfigTests(unittest.TestCase):
             bom_path.write_bytes(b'\xef\xbb\xbf{"title": "BOM", "checks": []}')
             self.assertEqual(load_config(bom_path)["title"], "BOM")
 
+    def test_oversized_numbers_and_deep_nesting_raise_config_error(self):
+        huge_int = 10**400
+        with self.assertRaises(ConfigError):
+            normalize({"checks": [{"id": "a", "name": "A", "type": "http", "url": "https://example.com/", "timeout": huge_int}]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "limits.json"
+            path.write_text('{"title": ' + "9" * 5000 + ', "checks": []}', encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(path)
+
+            path.write_text('{"checks": ' + "[" * 50000 + "]" * 50000 + "}", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(path)
+
+            err = io.StringIO()
+            with redirect_stderr(err):
+                code = main(["build", "-c", str(path)])
+            self.assertEqual(code, 2)
+            self.assertIn("error:", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+
+            path.write_text(
+                '{"checks": [{"id": "a", "name": "A", "type": "http", "url": "https://example.com/", "timeout": '
+                + str(huge_int)
+                + "}]}",
+                encoding="utf-8",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                code = main(["check", "-c", str(path)])
+            self.assertEqual(code, 2)
+            self.assertIn("error:", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+
     def test_boundary_numbers_accepted(self):
         for timeout in (0.1, 120):
             for port in (1, 65535):
